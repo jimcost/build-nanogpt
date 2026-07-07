@@ -41,9 +41,10 @@ class CausalSelfAttention(nn.Module):
         att = (q @ k.transpose(-2,-1)) * (1/k.size(-1)**0.5)
         att = att.masked_fill(self.bias[:,:,:T,:T] == 0, float("-inf"))
         att = F.softmax(att, dim=-1)
+        y = att @ v # (B, nh, T, T) @ (B, nh, T, hs) --> (B, nh, T, hs)
+        y = F.scaled_dot_product_attention(q, k, v, is_causal=True)
 
         # perform the weighted aggregation
-        y = att @ v # (B, nh, T, T) @ (B, nh, T, hs) --> (B, nh, T, hs)
         y = y.transpose(1,2).contiguous().view(B,T,C)
 
         # output projection
@@ -94,8 +95,23 @@ class GPT(nn.Module):
             ln_f = nn.LayerNorm(config.n_embd)
         ))
         self.lm_head = nn.Linear(config.n_embd, config.vocab_size, bias=False)
+
+        # Weight sharing scheme
+        self.transformer.wte.weight = self.lm_head.weight
+
+        # Initialize weights
+        self.apply(self._init_weights)
+
+    def _init_weights(self, module):
+
+        if isinstance(module, nn.Linear):
+            torch.nn.init.normal_(module.weight, mean=0.0, std=0.02)
+            if module.bias is not None:
+                torch.nn.init.zeros_(module.bias)
+        elif isinstance(module, nn.Embedding):
+            torch.nn.init.normal_(module.weight, mean=0.0, std=0.02)
     
-    def forward(self, idx):
+    def forward(self, idx, targets=None):
         B, T = idx.shape
         assert T <= self.config.block_size, f"Sequence cannot be longer than context length {T}"
         # Prepare embeddings and token transformation
@@ -109,7 +125,11 @@ class GPT(nn.Module):
         # Forward the final layernorm and the classifier
         x = self.transformer.ln_f(x)
         logits = self.lm_head(x) # (B, T, vocab_size)
-        return logits
+        # Compute loss
+        loss = None
+        if targets is not None:
+            loss = F.cross_entropy(logits.view(-1, logits.size(-1)), targets.view(-1))
+        return logits, loss
         
     @classmethod
     def from_pretrained(cls, model_type):
