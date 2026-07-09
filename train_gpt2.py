@@ -31,7 +31,7 @@ class CausalSelfAttention(nn.Module):
     def forward(self, x):
         B,T,C = x.shape
         
-        qkv = self.c_attn(x)
+        qkv = self.c_attn(x)  # (B, T, C) @ (B, C, 3*C) --> (B, T, 3*C)
         q, k, v = qkv.split(self.n_embd, dim=-1)
         q = q.view(B, T, self.n_head, C // self.n_head).transpose(1,2) # (B, nh, T, hs)
         k = k.view(B, T, self.n_head, C // self.n_head).transpose(1,2) # (B, nh, T, hs)
